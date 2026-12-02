@@ -60,7 +60,7 @@ def sync_theatres(database, client, apply=True):
             if apply:
                 database.theaters.update_one(
                     {"chain": "AMC", "amcTheatreId": theatre["id"]},
-                    {"$set": {**theatre, "amcTheatreId": theatre["id"], "amcLastSyncedUtc": now}},
+                    {"$set": _theatre_document(theatre, now)},
                     upsert=True,
                 )
             synced += 1
@@ -70,6 +70,23 @@ def sync_theatres(database, client, apply=True):
             break
         page += 1
     return {"synced": synced}
+
+
+def _theatre_document(theatre, now):
+    """Build the catalog document for a synced AMC theatre.
+
+    The theater catalog keeps `location` as a plain string (the theaters
+    list endpoint normalizes it as text); AMC's structured location is
+    preserved under `amcLocation` instead.
+    """
+    document = {**theatre, "amcTheatreId": theatre["id"], "amcLastSyncedUtc": now}
+    location = theatre.get("location")
+    if isinstance(location, dict):
+        document["amcLocation"] = location
+        city = str(location.get("city") or "").strip()
+        state = str(location.get("state") or "").strip()
+        document["location"] = ", ".join(part for part in (city, state) if part)
+    return document
 
 
 def _regex_escape(value):
