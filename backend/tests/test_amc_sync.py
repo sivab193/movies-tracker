@@ -59,6 +59,24 @@ class AMCSyncTests(unittest.TestCase):
         self.assertEqual(result, {"synced": 2})
         self.assertEqual(database.theaters.update_one.call_count, 2)
 
+    def test_theatre_sync_stores_string_location_and_keeps_structured_copy(self):
+        database = MagicMock()
+        client = MagicMock()
+        client.get_theatres.return_value = {"items": [
+            {"id": 7, "name": "AMC River East 21", "location": {
+                "address": "322 E Illinois St", "city": "Chicago",
+                "state": "IL", "lat": 41.89, "lon": -87.62,
+            }},
+        ], "page": {}}
+
+        result = sync_theatres(database, client)
+
+        self.assertEqual(result, {"synced": 1})
+        update = database.theaters.update_one.call_args.args[1]["$set"]
+        self.assertEqual(update["location"], "Chicago, IL")
+        self.assertEqual(update["amcLocation"]["city"], "Chicago")
+        self.assertEqual(update["amcLocation"]["lat"], 41.89)
+
     def test_theatre_preview_counts_without_writing(self):
         database = MagicMock()
         client = MagicMock()

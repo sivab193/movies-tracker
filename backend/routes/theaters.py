@@ -73,7 +73,16 @@ def normalize_theater_details(data):
     return details
 
 def normalize_theater_location(t):
-    loc = (t.get('location') or '').strip()
+    raw_location = t.get('location')
+    if isinstance(raw_location, dict):
+        # AMC theatre sync documents carry a structured location object;
+        # the catalog invariant is a plain string, so derive one here.
+        # The write-back at the end of this function repairs the stored
+        # document, and sync_theatres now writes strings directly.
+        city = str(raw_location.get('city') or '').strip()
+        state = str(raw_location.get('state') or '').strip()
+        raw_location = ', '.join(part for part in (city, state) if part)
+    loc = raw_location.strip() if isinstance(raw_location, str) else ''
     name = (t.get('name') or '').strip()
     
     # If location contains comma (e.g., "Bloomington, Indiana" or "Chicago, IL")
