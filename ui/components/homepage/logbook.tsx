@@ -117,7 +117,7 @@ export function Logbook() {
             <BadgeCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
           </div>
           <p className="mt-6 text-3xl font-bold uppercase tracking-tight">u/siv</p>
-          <p className="mt-2 text-lg font-medium">46 films, 83 hours logged</p>
+          <p className="mt-2 text-lg font-medium">51 films, 90 hours logged</p>
           <div className="my-5 border-t border-primary-foreground/30" aria-hidden="true" />
           <p className="font-mono text-xs uppercase tracking-[0.2em] text-primary-foreground/80">
             Format Chaser

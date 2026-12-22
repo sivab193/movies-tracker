@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { SectionHeading } from "@/components/homepage/section-heading"
+import { getLeaderboard } from "@/services/api"
 
 type LeaderRow = {
   rank: number
@@ -12,25 +13,54 @@ type LeaderRow = {
   watches: number
   seconds: number
   hours: string
-  ticks: boolean
 }
 
-// TODO(homepage): rows other than @siv are demo placeholders. Wire this section to
-// the real /leaderboard data. @siv's numbers are real: 299,580s, 46 watches, 83h 13m.
-const ROWS: LeaderRow[] = [
-  { rank: 1, handle: "@cinemaphile_in", watches: 182, seconds: 1284920, hours: "~356h 55m", ticks: true },
-  { rank: 2, handle: "@siv", watches: 46, seconds: 299580, hours: "83h 13m", ticks: true },
-  { rank: 3, handle: "@karthik_cuts", watches: 39, seconds: 245160, hours: "~68h 06m", ticks: false },
-  { rank: 4, handle: "@format_chaser", watches: 28, seconds: 192440, hours: "~53h 27m", ticks: false },
-]
+type LeaderboardEntry = {
+  customUrl?: string | null
+  displayName: string
+  totalRuntimeSeconds: number
+  totalMoviesWatched: number
+}
 
-/** Act 4, the Leaderboard. Seconds tick live, one per second. */
+function formatHours(seconds: number) {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  return `${hours}h ${minutes}m`
+}
+
+/** Act 4, the Leaderboard. Live top 4 from the same data as /leaderboard. Seconds tick live, one per second. */
 export function Leaderboard() {
   const [elapsed, setElapsed] = useState(0)
+  const [rows, setRows] = useState<LeaderRow[] | null>(null)
 
   useEffect(() => {
     const timer = setInterval(() => setElapsed((value) => value + 1), 1000)
     return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    getLeaderboard()
+      .then((entries: LeaderboardEntry[]) => {
+        if (cancelled) return
+        setRows(
+          entries.slice(0, 4).map((entry, index) => ({
+            rank: index + 1,
+            handle: entry.customUrl ? `@${entry.customUrl}` : entry.displayName,
+            watches: entry.totalMoviesWatched,
+            seconds: entry.totalRuntimeSeconds,
+            hours: formatHours(entry.totalRuntimeSeconds),
+          }))
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setRows([])
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   return (
@@ -42,8 +72,15 @@ export function Leaderboard() {
         description="Real-time rankings calculated from exact runtime seconds. An hour of Oppenheimer outranks an hour of anything shorter. Because it is."
       />
 
+      {rows === null ? (
+        <div className="flex flex-col gap-3" aria-hidden="true">
+          {[0, 1, 2, 3].map((index) => (
+            <div key={index} className="h-[76px] animate-pulse border border-border bg-card sm:h-[84px]" />
+          ))}
+        </div>
+      ) : rows.length > 0 ? (
       <ol className="flex flex-col gap-3">
-        {ROWS.map((row) => (
+        {rows.map((row) => (
           <li
             key={row.handle}
             className="flex items-center gap-4 border border-border bg-card p-4 sm:p-5"
@@ -60,12 +97,12 @@ export function Leaderboard() {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-lg font-bold sm:text-xl">{row.handle}</span>
               <span className="mt-0.5 block font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-                {row.watches} watches logged
+                {row.watches === -1 ? "Watch count hidden" : `${row.watches} watches logged`}
               </span>
             </span>
             <span className="shrink-0 text-right">
               <span className="block font-mono text-base font-bold tabular-nums sm:text-lg">
-                {(row.seconds + (row.ticks ? elapsed : 0)).toLocaleString()}s
+                {(row.seconds + elapsed).toLocaleString()}s
               </span>
               <span className="mt-0.5 block font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                 {row.hours}
@@ -74,6 +111,7 @@ export function Leaderboard() {
           </li>
         ))}
       </ol>
+      ) : null}
 
       <div className="mt-6">
         <Link
