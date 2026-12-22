@@ -317,7 +317,7 @@ export function AddWatchDialog({
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-[425px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-x-hidden sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Film className="h-5 w-5" />
@@ -435,27 +435,31 @@ export function AddWatchDialog({
 
           {/* Theater Search & City Filter */}
           <div className="relative space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Label htmlFor="theater-search" className="flex items-center gap-2">
                 <MapPin className="h-4 w-4" />
                 Select Theater
               </Label>
               {uniqueCities.length > 0 && (
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground">City:</span>
-                  <select
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span id="watch-city-label" className="shrink-0 text-xs text-muted-foreground">City:</span>
+                  <Select
                     value={cityFilter}
-                    onChange={(e) => {
-                      setCityFilter(e.target.value)
+                    onValueChange={(city) => {
+                      setCityFilter(city)
                       setIsTheaterDropdownOpen(true)
                     }}
-                    className="h-7 text-xs rounded border bg-background px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-ring"
                   >
-                    <option value="All">All Cities ({theaters.length})</option>
-                    {uniqueCities.map(city => (
-                      <option key={city} value={city}>{city}</option>
-                    ))}
-                  </select>
+                    <SelectTrigger size="sm" aria-labelledby="watch-city-label" className="max-w-[min(15rem,calc(100vw-7rem))] min-w-0 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="All">All Cities ({theaters.length})</SelectItem>
+                      {uniqueCities.map(city => (
+                        <SelectItem key={city} value={city}>{city}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
             </div>
