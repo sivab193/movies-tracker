@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState } from "react"
-import { Copy, FileSpreadsheet, Film, ListPlus, Loader2, Plus, Repeat, Trash2, Upload } from "lucide-react"
+import { Copy, FileSpreadsheet, Film, ListPlus, Loader2, Plus, Repeat, Sparkles, Trash2, Upload } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -10,6 +10,7 @@ import { addWatchHistory, getMovies, getTheaters } from "@/services/api"
 import { WATCH_FORMATS } from "@/lib/types"
 import { TimePicker } from "@/components/ui/time-picker"
 import { localToday } from "@/lib/watch-date"
+import { AI_IMPORT_PROMPT } from "@/lib/ai-import-prompt"
 
 type CatalogMovie = { id: string; imdbId?: string; title: string; year?: number; posterUrl?: string }
 type Theater = { id: string; name: string; location?: string; gmapsLink?: string }
@@ -18,7 +19,7 @@ type CsvRow = Record<string, string>
 
 const today = localToday
 const selectClass = "h-10 w-full rounded-md border bg-background px-3 text-sm"
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : /(ch|sh|s|x)$/.test(word) ? "es" : "s"}`
 const matchFormat = (value?: string) => WATCH_FORMATS.find(format => format.toLowerCase() === (value || "").trim().toLowerCase()) || ""
 
 function parseCsv(text: string): CsvRow[] {
@@ -44,14 +45,47 @@ function parseCsv(text: string): CsvRow[] {
   return rows.slice(1).map(values => Object.fromEntries(headers.map((header, index) => [header, values[index] || ""])))
 }
 
+// Accepts the JSON an AI assistant returns for the AI import prompt: an array
+// of booking objects (or an object wrapping one under watches/entries/movies).
+// Tolerates code fences and surrounding prose, and normalizes keys to the same
+// snake_case names the CSV import uses.
+function parseJsonRows(text: string): CsvRow[] | null {
+  const cleaned = text.replace(/```(?:json)?/gi, "").trim()
+  const candidates = [cleaned]
+  const arrayStart = cleaned.indexOf("[")
+  const arrayEnd = cleaned.lastIndexOf("]")
+  if (arrayStart >= 0 && arrayEnd > arrayStart) candidates.push(cleaned.slice(arrayStart, arrayEnd + 1))
+  const objectStart = cleaned.indexOf("{")
+  const objectEnd = cleaned.lastIndexOf("}")
+  if (objectStart >= 0 && objectEnd > objectStart) candidates.push(cleaned.slice(objectStart, objectEnd + 1))
+
+  for (const candidate of candidates) {
+    let parsed: unknown
+    try { parsed = JSON.parse(candidate) } catch { continue }
+    const list = Array.isArray(parsed)
+      ? parsed
+      : ["watches", "entries", "movies", "bookings"].map(key => (parsed as Record<string, unknown>)?.[key]).find(Array.isArray)
+    if (!Array.isArray(list)) continue
+    return list
+      .filter(entry => entry && typeof entry === "object")
+      .map(entry => Object.fromEntries(Object.entries(entry as Record<string, unknown>).map(([key, value]) => [
+        key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/\s+/g, "_"),
+        value === null || value === undefined ? "" : String(value),
+      ])))
+  }
+  return null
+}
+
 function buildItem(movie: CatalogMovie, defaults: Omit<BulkItem, "key" | "movie">): BulkItem {
   return { key: crypto.randomUUID(), movie, ...defaults }
 }
 
 export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) {
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<"select" | "paste" | "csv">("select")
+  const [tab, setTab] = useState<"select" | "paste" | "csv" | "ai">("select")
   const [pasted, setPasted] = useState("")
+  const [aiJson, setAiJson] = useState("")
+  const [promptCopied, setPromptCopied] = useState(false)
   const [format, setFormat] = useState("2D")
   const [expanded, setExpanded] = useState<string | null>(null)
   const [query, setQuery] = useState("")
@@ -142,11 +176,7 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
   const updateItem = (key: string, patch: Partial<BulkItem>) =>
     setItems(current => current.map(item => item.key === key ? { ...item, ...patch } : item))
 
-  const importCsv = async (file: File) => {
-    setError(""); setNotice("")
-    const rows = parseCsv(await file.text())
-    if (!rows.length) { setError("We could not find data rows. Include a header row and at least one movie."); return }
-
+  const importRows = async (rows: CsvRow[], source: string) => {
     setSearching(true)
     const next: BulkItem[] = []
     const skipped: string[] = []
@@ -176,7 +206,32 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
     }
     setSearching(false)
     setItems(current => [...current, ...next])
-    setNotice(`Added ${plural(next.length, "watch")} from the file${skipped.length ? `; skipped ${plural(skipped.length, "unmatched row")}: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? "…" : ""}` : ""}. Repeated titles are logged as rewatches.`)
+    setNotice(`Added ${plural(next.length, "watch")} from ${source}${skipped.length ? `; skipped ${plural(skipped.length, "unmatched row")}: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? "…" : ""}` : ""}. Repeated titles are logged as rewatches.`)
+    return next.length
+  }
+
+  const importCsv = async (file: File) => {
+    setError(""); setNotice("")
+    const rows = parseCsv(await file.text())
+    if (!rows.length) { setError("We could not find data rows. Include a header row and at least one movie."); return }
+    await importRows(rows, "the CSV file")
+  }
+
+  const importJson = async (text: string) => {
+    setError(""); setNotice("")
+    const rows = parseJsonRows(text)
+    if (!rows?.length) { setError("That does not look like the JSON from the AI prompt. Paste the whole JSON array the assistant gave you, or upload it as a .json file."); return }
+    if (await importRows(rows, "the AI import") > 0) setAiJson("")
+  }
+
+  const copyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(AI_IMPORT_PROMPT)
+      setPromptCopied(true)
+      window.setTimeout(() => setPromptCopied(false), 2500)
+    } catch {
+      setError("Copying failed in this browser. Open the prompt in an AI assistant manually, or try again.")
+    }
   }
 
   const downloadTemplate = () => {
@@ -225,12 +280,13 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
       <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Film className="h-5 w-5" />Bulk log movies</DialogTitle>
-          <DialogDescription>Search, paste a list or import a CSV, review each watch (add a movie twice for a rewatch), then save everything at once.</DialogDescription>
+          <DialogDescription>Search, paste a list, import a CSV, or bring your BookMyShow and District history in with AI. Review each watch (add a movie twice for a rewatch), then save everything at once.</DialogDescription>
         </DialogHeader>
         <div className="flex gap-2 border-b">
           <Button type="button" variant={tab === "select" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("select")}>Select movies</Button>
           <Button type="button" variant={tab === "paste" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("paste")}><ListPlus className="mr-1.5 h-4 w-4" />Paste list</Button>
           <Button type="button" variant={tab === "csv" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("csv")}><FileSpreadsheet className="mr-1.5 h-4 w-4" />Import CSV</Button>
+          <Button type="button" variant={tab === "ai" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("ai")}><Sparkles className="mr-1.5 h-4 w-4" />AI import</Button>
         </div>
         {tab === "select" ? (
           <div className="space-y-2">
@@ -247,10 +303,30 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
             <textarea id="bulk-paste" value={pasted} onChange={event => setPasted(event.target.value)} rows={5} placeholder={"Inception\ntt0816692\nInception"} className="w-full rounded-md border bg-background p-3 text-sm" />
             <div className="flex items-center gap-3"><Button type="button" size="sm" onClick={importTitles} disabled={searching || !pasted.trim()}>{searching ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Matching…</> : "Add to queue"}</Button><p className="text-xs text-muted-foreground">Shared details below are applied to each. A repeated line becomes a rewatch.</p></div>
           </div>
-        ) : (
+        ) : tab === "csv" ? (
           <div className="rounded-lg border border-dashed p-5 space-y-3">
             <div><p className="font-medium">Import a watch-history CSV</p><p className="text-sm text-muted-foreground">Columns: title or imdb_id, date, theater, format, ticket_cost, food_cost, currency, show_time. List a movie on several rows to log rewatches.</p></div>
             <div className="flex flex-wrap gap-2"><Input className="max-w-sm" type="file" accept=".csv,text/csv" onChange={event => event.target.files?.[0] && importCsv(event.target.files[0])} /><Button type="button" variant="outline" onClick={downloadTemplate}><Upload className="mr-2 h-4 w-4" />Download template</Button></div>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed p-5 space-y-3">
+            <div>
+              <p className="font-medium">Import from BookMyShow or District with AI</p>
+              <p className="text-sm text-muted-foreground">Neither app lets you export your purchase history, but every booking emailed you a confirmation. Copy this prompt into an AI assistant that has your Gmail connected (ChatGPT, Claude, Gemini), then paste or upload the JSON it gives back. Nothing is saved until you review the queue below.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" onClick={copyPrompt}><Copy className="mr-2 h-4 w-4" />{promptCopied ? "Prompt copied" : "Copy AI prompt"}</Button>
+              <span className="text-xs text-muted-foreground">Step 1: copy the prompt · Step 2: run it in your AI assistant · Step 3: bring the JSON back here</span>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="bulk-ai-json">Paste the JSON from your AI assistant</Label>
+              <textarea id="bulk-ai-json" value={aiJson} onChange={event => setAiJson(event.target.value)} rows={5} placeholder={'[{"title": "DC", "date": "2026-08-25", "theater": "Broadway Cinemas, Tiruppur", "format": "VIVID", "ticket_cost": 163, "food_cost": 0, "currency": "INR", "show_time": "15:30"}]'} className="w-full rounded-md border bg-background p-3 font-mono text-xs" />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="button" size="sm" onClick={() => importJson(aiJson)} disabled={searching || !aiJson.trim()}>{searching ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Matching…</> : "Add to queue"}</Button>
+                <span className="text-xs text-muted-foreground">or upload it as a file:</span>
+                <Input className="max-w-xs" type="file" accept=".json,application/json" aria-label="Upload AI import JSON file" onChange={event => { const file = event.target.files?.[0]; if (file) file.text().then(importJson) }} />
+              </div>
+            </div>
           </div>
         )}
         <div className="rounded-lg bg-muted/50 p-4 space-y-3">
