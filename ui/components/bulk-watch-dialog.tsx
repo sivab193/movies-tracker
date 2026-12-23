@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { addWatchHistory, getMovies, getTheaters } from "@/services/api"
 import { WATCH_FORMATS } from "@/lib/types"
 import { TimePicker } from "@/components/ui/time-picker"
+import { BookMyShowImport } from "@/components/bookmyshow-import"
 import { localToday } from "@/lib/watch-date"
 
 type CatalogMovie = { id: string; imdbId?: string; title: string; year?: number; posterUrl?: string }
@@ -50,7 +51,7 @@ function buildItem(movie: CatalogMovie, defaults: Omit<BulkItem, "key" | "movie"
 
 export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) {
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<"select" | "paste" | "csv">("select")
+  const [tab, setTab] = useState<"select" | "paste" | "csv" | "bookmyshow">("select")
   const [pasted, setPasted] = useState("")
   const [format, setFormat] = useState("2D")
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -68,6 +69,7 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [saving, setSaving] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
 
   const defaults = useMemo(() => {
     const theater = theaters.find(item => item.id === theaterId)
@@ -220,19 +222,30 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={value => { if (!saving && !searching && !importBusy) setOpen(value) }}>
       <DialogTrigger asChild><Button variant="outline"><Plus className="mr-2 h-4 w-4" />Bulk log</Button></DialogTrigger>
       <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2"><Film className="h-5 w-5" />Bulk log movies</DialogTitle>
-          <DialogDescription>Search, paste a list or import a CSV, review each watch (add a movie twice for a rewatch), then save everything at once.</DialogDescription>
+          <DialogDescription>Search, paste a list or import CSV / BookMyShow bookings, review each watch (add a movie twice for a rewatch), then save everything at once.</DialogDescription>
         </DialogHeader>
-        <div className="flex gap-2 border-b">
+        <fieldset disabled={saving || searching || importBusy} className="min-w-0 space-y-4">
+        <div className="flex flex-wrap gap-2 border-b">
           <Button type="button" variant={tab === "select" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("select")}>Select movies</Button>
           <Button type="button" variant={tab === "paste" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("paste")}><ListPlus className="mr-1.5 h-4 w-4" />Paste list</Button>
           <Button type="button" variant={tab === "csv" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("csv")}><FileSpreadsheet className="mr-1.5 h-4 w-4" />Import CSV</Button>
+          <Button type="button" variant={tab === "bookmyshow" ? "secondary" : "ghost"} size="sm" onClick={() => setTab("bookmyshow")}>BookMyShow</Button>
         </div>
-        {tab === "select" ? (
+        </fieldset>
+        {tab === "bookmyshow" && <fieldset disabled={saving}><BookMyShowImport onBusyChange={setImportBusy} onImport={rows => {
+          setItems(current => [...current, ...rows.map(row => {
+            const theater = theaters.find(entry => `${entry.name}: ${entry.location}`.toLowerCase() === row.theater.toLowerCase() || entry.name.toLowerCase() === row.theater.toLowerCase())
+            const matchedFormat = matchFormat(row.format)
+            return buildItem(row.movie, { date: row.date, showTime: row.showTime, theaterId: theater?.id, theaterName: theater?.name || row.theater, theaterLocation: theater?.location, theaterGmapsLink: theater?.gmapsLink, format: matchedFormat || "Others", customFormat: matchedFormat ? "" : row.format, ticketCost: "", foodCost: "", currency: "INR" })
+          })])
+        }} /></fieldset>}
+        <fieldset disabled={saving || searching || importBusy} className="min-w-0 space-y-4">
+        {tab === "bookmyshow" ? null : tab === "select" ? (
           <div className="space-y-2">
             <Label htmlFor="bulk-search">Find movies</Label>
             <Input id="bulk-search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by title or IMDb ID…" onKeyDown={event => { if (event.key === "Enter" && results[0]) { event.preventDefault(); addMovie(results[0]) } }} />
@@ -285,6 +298,7 @@ export function BulkWatchDialog({ onWatchAdded }: { onWatchAdded: () => void }) 
             </div>}
           </div> })}</div></div>}
         <Button type="button" className="w-full" disabled={saving || !items.length} onClick={save}>{saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving {plural(items.length, "watch")}…</> : items.length ? `Save ${plural(items.length, "watch log")}` : "Save watch logs"}</Button>
+        </fieldset>
       </DialogContent>
     </Dialog>
   )
