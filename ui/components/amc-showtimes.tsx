@@ -16,6 +16,7 @@ import {
   applyShowtimeFilters,
   badges,
   languageLine,
+  titleCasePlace,
   type ShowtimeFilters,
   type ShowtimesPlace,
 } from "@/components/showtimes-browser"
@@ -24,10 +25,13 @@ import { getAMCShowtimes, type AMCShowtimesResponse } from "@/services/amc-servi
 
 const WEST_LAFAYETTE: ShowtimesPlace = { lat: 40.4259, lon: -86.9081, label: "West Lafayette, IN" }
 const PLACE_STORAGE_KEY = "mv-showtimes-place"
+const RADIUS_STORAGE_KEY = "mv-showtimes-radius"
+const DEFAULT_RADIUS = 50
 
 export function AMCShowtimes({ movieId, compact = false }: { movieId?: string; compact?: boolean }) {
   const { user, loading: authLoading } = useAuth()
   const [coordinates, setCoordinates] = useState<ShowtimesPlace>(WEST_LAFAYETTE)
+  const [radius, setRadius] = useState(DEFAULT_RADIUS)
   const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"))
   const [formatFilter, setFormatFilter] = useState("all")
   const [languageFilter, setLanguageFilter] = useState("all")
@@ -52,14 +56,14 @@ export function AMCShowtimes({ movieId, compact = false }: { movieId?: string; c
     setLoading(true)
     setError("")
     try {
-      setData(await getAMCShowtimes({ lat: coordinates.lat, lon: coordinates.lon, date, movieId }))
+      setData(await getAMCShowtimes({ lat: coordinates.lat, lon: coordinates.lon, date, movieId, radius }))
     } catch (err) {
       setData(null)
       setError(err instanceof Error ? err.message : "AMC showtimes are unavailable")
     } finally {
       setLoading(false)
     }
-  }, [coordinates.lat, coordinates.lon, date, movieId])
+  }, [coordinates.lat, coordinates.lon, date, movieId, radius])
 
   useEffect(() => { if (user) void load() }, [load, user])
 
@@ -67,16 +71,28 @@ export function AMCShowtimes({ movieId, compact = false }: { movieId?: string; c
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(PLACE_STORAGE_KEY)
-      if (!raw) return
-      const parsed = JSON.parse(raw) as Partial<ShowtimesPlace>
-      if (typeof parsed.lat === "number" && typeof parsed.lon === "number" && typeof parsed.label === "string" && parsed.label) {
-        setCoordinates({ lat: parsed.lat, lon: parsed.lon, label: parsed.label })
-        setLocationMessage(`Showing distances from ${parsed.label}`)
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ShowtimesPlace>
+        if (typeof parsed.lat === "number" && typeof parsed.lon === "number" && typeof parsed.label === "string" && parsed.label) {
+          setCoordinates({ lat: parsed.lat, lon: parsed.lon, label: parsed.label })
+          setLocationMessage(`Showing distances from ${parsed.label}`)
+        }
       }
+      const storedRadius = Number(window.localStorage.getItem(RADIUS_STORAGE_KEY))
+      if ([10, 25, 50, 100].includes(storedRadius)) setRadius(storedRadius)
     } catch {
       // A malformed stored place just falls back to the default.
     }
   }, [])
+
+  function selectRadius(next: number) {
+    setRadius(next)
+    try {
+      window.localStorage.setItem(RADIUS_STORAGE_KEY, String(next))
+    } catch {
+      // Persistence is a convenience; ignore storage failures.
+    }
+  }
 
   function selectPlace(place: ShowtimesPlace) {
     setCoordinates(place)
@@ -203,6 +219,8 @@ export function AMCShowtimes({ movieId, compact = false }: { movieId?: string; c
           onUseMyLocation={useMyLocation}
           date={date}
           onDateChange={setDate}
+          radius={radius}
+          onRadiusChange={selectRadius}
           filters={pageFilters}
           onFiltersChange={setPageFilters}
           onRefresh={() => void load()}
@@ -245,7 +263,7 @@ export function AMCShowtimes({ movieId, compact = false }: { movieId?: string; c
         <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Filter label="Movie" value={effectiveMovieFilter} onChange={setMovieFilter} options={[["all", "All movies"], ...movieOptions.map((movie) => [movie.id, movie.name])]} />
           <Filter label="State" value={stateFilter} onChange={setStateFilter} options={[["all", "All states"], ...stateOptions.map((state) => [state, state])]} />
-          <Filter label="City" value={effectiveCityFilter} onChange={setCityFilter} options={[["all", "All cities"], ...cityOptions.map((city) => [city, city])]} />
+          <Filter label="City" value={effectiveCityFilter} onChange={setCityFilter} options={[["all", "All cities"], ...cityOptions.map((city) => [city, titleCasePlace(city)])]} />
           <div className="space-y-1">
             <Label htmlFor="showtime-theatre-search" className="text-xs">Theatre</Label>
             <Input
@@ -283,7 +301,7 @@ export function AMCShowtimes({ movieId, compact = false }: { movieId?: string; c
                 <span>{group.theatre.name || `AMC Theatre ${group.theatre.id}`}</span>
                 <span className="flex items-center gap-1 text-xs font-normal text-muted-foreground"><MapPin className="h-3.5 w-3.5" />{group.distanceMiles == null ? "Distance unavailable" : `${group.distanceMiles.toFixed(1)} mi away`}</span>
               </CardTitle>
-              <p className="text-xs text-muted-foreground">{[group.theatre.location?.address, group.theatre.location?.city, group.theatre.location?.state].filter(Boolean).join(", ")}</p>
+              <p className="text-xs text-muted-foreground">{[group.theatre.location?.address, titleCasePlace(group.theatre.location?.city), group.theatre.location?.state].filter(Boolean).join(", ")}</p>
             </CardHeader>
             <CardContent>
               <ShowtimeCells showtimes={group.showtimes} showMovieName={!movieId} />

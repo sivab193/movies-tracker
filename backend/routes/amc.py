@@ -148,27 +148,52 @@ def _movie_amc_error(error):
     return jsonify({"error": str(error), "code": error.code}), error.status
 
 
+def _radius_arg():
+    raw = request.args.get("radius")
+    if raw is None:
+        return 50
+    try:
+        radius = float(raw)
+    except ValueError as exc:
+        raise ValueError("radius must be a number of miles") from exc
+    return min(max(radius, 5), 150)
+
+
+def _within_radius(groups, radius):
+    return [
+        group for group in groups
+        if group["distanceMiles"] is not None and group["distanceMiles"] <= radius
+    ]
+
+
+def _nearby_items(date, lat, lon, page_size=1000):
+    # AMC's current-location view can hold 700+ showtimes for a metro;
+    # a small page silently drops most theatres and movies.
+    return _cached(
+        "showtimes-near", 1800,
+        lambda: _client().get_showtimes_near(date, lat, lon, **{"page-size": page_size}),
+        date=date, lat=round(lat, 3), lon=round(lon, 3), pageSize=page_size,
+    )
+
+
 @amc_bp.route("/showtimes/near", methods=["GET"])
 def showtimes_near():
     lat, lon = _coordinates()
     date = _date_arg()
+    radius = _radius_arg()
     movie_id = request.args.get("movieId")
     raw_limit = request.args.get("limit")
     try:
-        limit = int(raw_limit) if raw_limit is not None else 100
+        limit = int(raw_limit) if raw_limit is not None else 1000
     except ValueError as exc:
         raise ValueError("limit must be an integer") from exc
-    params = {"page-size": min(max(limit, 1), 200)}
-    cached = _cached(
-        "showtimes-near", 1800,
-        lambda: _client().get_showtimes_near(date, lat, lon, **params),
-        date=date, lat=round(lat, 3), lon=round(lon, 3), **params,
-    )
+    cached = _nearby_items(date, lat, lon, page_size=min(max(limit, 1), 1000))
     items = cached["data"].get("items", [])
     if movie_id:
         items = [item for item in items if str(item.get("movieId")) == str(movie_id)]
     return jsonify({
-        "groups": _group_showtimes(items, lat, lon),
+        "groups": _within_radius(_group_showtimes(items, lat, lon), radius),
+        "radiusMiles": radius,
         "fetchedAtUtc": cached["fetchedAtUtc"],
         "stale": cached["stale"],
         "attribution": "Showtimes by AMC",
@@ -193,6 +218,30 @@ def movie_view(view):
 
 @amc_bp.route("/theatres", methods=["GET"])
 def theatres():
+    query = (request.args.get("q") or "").strip().lower()
+    if query:
+        # AMC's own city filter is unusable for search (city without state
+        # is a 400, and city with state matches nothing), so search the
+        # full theatre list here. It is small (~520) and cached for a day.
+        cached = _cached(
+            "theatres-all", 86400,
+            lambda: _client().get_theatres(**{"page-size": 1000}),
+        )
+        matches = [
+            theatre for theatre in cached["data"].get("items", [])
+            if query in " ".join(str(value or "") for value in (
+                theatre.get("name"),
+                (theatre.get("location") or {}).get("city"),
+                (theatre.get("location") or {}).get("state"),
+                (theatre.get("location") or {}).get("postalCode"),
+            )).lower()
+        ]
+        return jsonify({
+            "items": matches[:60],
+            "fetchedAtUtc": cached["fetchedAtUtc"],
+            "stale": cached["stale"],
+            "attribution": "Data by AMC",
+        })
     params = {key: value for key in ("city", "state", "market", "brand") if (value := request.args.get(key))}
     cached = _cached("theatres", 86400, lambda: _client().get_theatres(**params), **params)
     return jsonify({**cached["data"], "fetchedAtUtc": cached["fetchedAtUtc"], "stale": cached["stale"], "attribution": "Data by AMC"})
@@ -222,6 +271,7 @@ def movie_showtimes(movie_id):
         return jsonify({"error": "Database not connected"}), 500
     lat, lon = _coordinates()
     date = _date_arg()
+    radius = _radius_arg()
     from routes.movies import find_movie
     movie = find_movie(movie_id)
     if not movie:
@@ -229,9 +279,11 @@ def movie_showtimes(movie_id):
     amc_movie_id = _resolve_amc_movie(movie)
     if amc_movie_id is None:
         return jsonify({"groups": [], "matched": False, "attribution": "Showtimes by AMC"})
-    cached = _cached("showtimes-near", 1800, lambda: _client().get_showtimes_near(date, lat, lon, **{"page-size": 200}), date=date, lat=round(lat, 3), lon=round(lon, 3), **{"page-size": 200})
+    cached = _nearby_items(date, lat, lon)
     items = [item for item in cached["data"].get("items", []) if str(item.get("movieId")) == str(amc_movie_id)]
     return jsonify({
-        "groups": _group_showtimes(items, lat, lon), "matched": True, "amcMovieId": amc_movie_id,
+        "groups": _within_radius(_group_showtimes(items, lat, lon), radius),
+        "radiusMiles": radius,
+        "matched": True, "amcMovieId": amc_movie_id,
         "fetchedAtUtc": cached["fetchedAtUtc"], "stale": cached["stale"], "attribution": "Showtimes by AMC",
     })
