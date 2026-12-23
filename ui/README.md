@@ -9,6 +9,7 @@ This directory contains the modern, responsive web frontend for **Movies Tracker
 - **Dynamic TitleCard Timer (`/timer`)**: Features infinite scroll pagination (`IntersectionObserver`) with smooth loading states, allowing users to browse hundreds of movies without lag.
 - **Annual Leaderboard (`/leaderboard`)**: Real-time rankings comparing total runtime seconds watched across the current year (`2026`).
 - **Accessible Watch Logging (`AddWatchDialog`)**: Clean modal interface with native, reliable HTML5 date pickers, instant theater matching, and optional ticket stub screenshot upload.
+- **BookMyShow import (`BulkWatchDialog`)**: Upload PNG/JPEG/WebP screenshots or HTML/text files, or paste booking HTML. Review movie matches, dates, theaters and formats, deselect bookings you did not attend, then add selected watches to the bulk-save queue. English OCR runs in the browser and downloads reader assets on first use; costs remain blank for review because bookings can include multiple tickets.
 - **Admin Dashboard (`/admin`)**: Dedicated control center for approving community theater submissions, resolving user admin requests, and paginated movie catalog management.
 - **Firebase Google OAuth**: Seamless, one-click authentication (`signInWithPopup`) handled via custom React context (`AuthContext`).
 

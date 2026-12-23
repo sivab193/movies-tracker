@@ -5,6 +5,7 @@ All notable changes to Movies Tracker will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **BookMyShow watch-history import** - upload booking screenshots or HTML from Dashboard → Bulk log, review movie matches and show details, exclude bookings you did not attend, and save selected watches together; English screenshot text is read in the browser
 - **Global search** - the command palette (Cmd/Ctrl+K) now searches the catalog through `GET /api/search`, with grouped results for movies, series, theatres, people (from catalog credits), and public member profiles above the existing pages and actions
 - **Showtimes discovery filters** - the `/showtimes` page adds a movie picker, state and city selects, and a theatre-name search above the format, language, and time filters, all derived from the theatres and showtimes actually returned; the showtimes date window now extends thirty days out
 - **AMC showtimes** - server-side AMC catalog integration with cached public APIs, deterministic IMDb matching, a filterable `/showtimes` page, and movie-page screenings with distance, format, language, price, availability, freshness, attribution, and AMC purchase links
