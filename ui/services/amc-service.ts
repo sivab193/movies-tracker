@@ -50,17 +50,19 @@ export type AMCShowtimeGroup = {
 export type AMCShowtimesResponse = {
   groups: AMCShowtimeGroup[]
   matched?: boolean
+  radiusMiles?: number
   fetchedAtUtc?: string
   stale?: boolean
   attribution: string
 }
 
-export type ShowtimeQuery = { lat: number; lon: number; date: string; movieId?: string }
+export type ShowtimeQuery = { lat: number; lon: number; date: string; movieId?: string; radius?: number }
 
 export async function getAMCShowtimes(query: ShowtimeQuery): Promise<AMCShowtimesResponse> {
   const token = await auth?.currentUser?.getIdToken()
   if (!token) throw new Error("Sign in to see AMC showtimes")
   const params = new URLSearchParams({ lat: String(query.lat), lon: String(query.lon), date: query.date })
+  if (query.radius != null) params.set("radius", String(query.radius))
   const path = query.movieId
     ? `/movies/${encodeURIComponent(query.movieId)}/showtimes`
     : "/amc/showtimes/near"
@@ -92,10 +94,11 @@ export type AMCTheatresResponse = {
   attribution: string
 }
 
-export async function getAMCTheatres(params: { city?: string; state?: string }): Promise<AMCTheatre[]> {
+export async function getAMCTheatres(params: { q?: string; city?: string; state?: string }): Promise<AMCTheatre[]> {
   const token = await auth?.currentUser?.getIdToken()
   if (!token) throw new Error("Sign in to see AMC showtimes")
   const search = new URLSearchParams()
+  if (params.q) search.set("q", params.q)
   if (params.city) search.set("city", params.city)
   if (params.state) search.set("state", params.state)
   let response: Response

@@ -274,16 +274,29 @@ const POPULAR_PLACES: ShowtimesPlace[] = [
   { label: "Indianapolis, IN", lat: 39.7684, lon: -86.1581 },
 ]
 
+// AMC returns city names in upper case ("PHOENIX"); present them normally.
+export function titleCasePlace(value?: string | null): string {
+  if (!value) return ""
+  return value
+    .toLowerCase()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
+    .replace(/\bSt\b/g, "St.")
+}
+
+function placeLabel(theatre: AMCTheatre): string {
+  const city = titleCasePlace(theatre.location?.city)
+  const state = theatre.location?.state
+  return [city, state].filter(Boolean).join(", ")
+}
+
 type PlaceOption = ShowtimesPlace & { theatreCount: number }
 
 function groupPlaces(theatres: AMCTheatre[]): PlaceOption[] {
   const byPlace = new Map<string, AMCTheatre[]>()
   for (const theatre of theatres) {
-    const city = theatre.location?.city
-    const state = theatre.location?.state
-    if (!city || !state) continue
-    const key = `${city}, ${state}`
-    byPlace.set(key, [...(byPlace.get(key) || []), theatre])
+    const label = placeLabel(theatre)
+    if (!label) continue
+    byPlace.set(label, [...(byPlace.get(label) || []), theatre])
   }
   const options: PlaceOption[] = []
   for (const [label, group] of byPlace) {
@@ -309,7 +322,7 @@ function PlacePicker({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const [search, setSearch] = useState<{ forQuery: string; results: PlaceOption[] } | null>(null)
+  const [search, setSearch] = useState<{ forQuery: string; places: PlaceOption[]; theatres: AMCTheatre[] } | null>(null)
   const [searchingFor, setSearchingFor] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -327,22 +340,23 @@ function PlacePicker({
     if (trimmed.length < 2) return
     const timer = setTimeout(() => {
       setSearchingFor(trimmed)
-      Promise.all([
-        getAMCTheatres({ city: trimmed }).catch(() => [] as AMCTheatre[]),
-        getAMCTheatres({ state: trimmed }).catch(() => [] as AMCTheatre[]),
-      ]).then(([byCity, byState]) => {
-        const unique = new Map<string, AMCTheatre>()
-        for (const theatre of [...byCity, ...byState]) unique.set(String(theatre.id), theatre)
-        setSearch({ forQuery: trimmed, results: groupPlaces([...unique.values()]) })
-        setSearchingFor((current) => (current === trimmed ? null : current))
-      })
+      // One free-text search over every AMC theatre: partial city names,
+      // theatre names ("Ahwatukee"), states, and ZIPs all match. AMC's
+      // own city filter cannot do this.
+      getAMCTheatres({ q: trimmed })
+        .catch(() => [] as AMCTheatre[])
+        .then((theatres) => {
+          setSearch({ forQuery: trimmed, places: groupPlaces(theatres), theatres })
+          setSearchingFor((current) => (current === trimmed ? null : current))
+        })
     }, 300)
     return () => clearTimeout(timer)
   }, [query])
 
   const trimmedQuery = query.trim()
-  const results = search && search.forQuery === trimmedQuery ? search.results : null
+  const results = search && search.forQuery === trimmedQuery ? search : null
   const searching = searchingFor === trimmedQuery && trimmedQuery.length >= 2
+  const hasResults = results != null && (results.places.length > 0 || results.theatres.length > 0)
 
   function choose(next: ShowtimesPlace) {
     onSelectPlace(next)
@@ -367,9 +381,9 @@ function PlacePicker({
               autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search a city or state"
+              placeholder="Search a city, theatre, state, or ZIP"
               className="h-9 pl-8"
-              aria-label="Search a city or state"
+              aria-label="Search a city, theatre, state, or ZIP"
             />
           </div>
           <Button
@@ -404,27 +418,59 @@ function PlacePicker({
               <Loader2 className="h-4 w-4 animate-spin" />Searching theatres…
             </p>
           )}
-          {query.trim().length >= 2 && !searching && results && results.length === 0 && (
+          {query.trim().length >= 2 && !searching && results && !hasResults && (
             <p className="px-2 py-3 text-sm text-muted-foreground">No AMC theatres found for &ldquo;{query.trim()}&rdquo;</p>
           )}
-          {query.trim().length >= 2 && !searching && results && results.length > 0 && (
-            <div className="mt-1 max-h-64 overflow-y-auto">
-              {results.map((option) => (
-                <Button
-                  key={option.label}
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-between gap-2"
-                  onClick={() => choose(option)}
-                >
-                  <span className="flex items-center gap-2">
-                    <MapPin className="h-4 w-4 text-muted-foreground" />{option.label}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {option.theatreCount} {option.theatreCount === 1 ? "theatre" : "theatres"}
-                  </span>
-                </Button>
-              ))}
+          {query.trim().length >= 2 && !searching && results && hasResults && (
+            <div className="mt-1 max-h-72 overflow-y-auto">
+              {results.places.length > 0 && (
+                <>
+                  <p className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Places</p>
+                  {results.places.map((option) => (
+                    <Button
+                      key={option.label}
+                      variant="ghost"
+                      size="sm"
+                      className="w-full justify-between gap-2"
+                      onClick={() => choose(option)}
+                    >
+                      <span className="flex items-center gap-2">
+                        <MapPin className="h-4 w-4 text-muted-foreground" />{option.label}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {option.theatreCount} {option.theatreCount === 1 ? "theatre" : "theatres"}
+                      </span>
+                    </Button>
+                  ))}
+                </>
+              )}
+              {results.theatres.length > 0 && (
+                <>
+                  <p className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Theatres</p>
+                  {results.theatres
+                    .filter((theatre) => typeof theatre.location?.lat === "number" && typeof theatre.location?.lon === "number")
+                    .slice(0, 12)
+                    .map((theatre) => (
+                      <Button
+                        key={String(theatre.id)}
+                        variant="ghost"
+                        size="sm"
+                        className="w-full justify-between gap-2"
+                        onClick={() => choose({
+                          label: theatre.name || placeLabel(theatre),
+                          lat: theatre.location?.lat as number,
+                          lon: theatre.location?.lon as number,
+                        })}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Ticket className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{theatre.name}</span>
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{placeLabel(theatre)}</span>
+                      </Button>
+                    ))}
+                </>
+              )}
             </div>
           )}
         </div>
@@ -545,7 +591,7 @@ const TIME_OPTIONS: Array<{ value: string; label: string }> = [
 ]
 
 function TheatreHeader({ group }: { group: AMCShowtimeGroup }) {
-  const location = [group.theatre.location?.city, group.theatre.location?.state].filter(Boolean).join(", ")
+  const location = placeLabel(group.theatre)
   return (
     <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
@@ -566,7 +612,7 @@ function TheatreHeader({ group }: { group: AMCShowtimeGroup }) {
   )
 }
 
-function MovieCard({ movie }: { movie: ShowtimesMovie }) {
+function MovieCard({ movie, expandAll = false }: { movie: ShowtimesMovie; expandAll?: boolean }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [nearest, ...others] = movie.theatres
   const meta = [movie.mpaaRating, runtimeLabel(movie.runTime), movie.genre].filter(Boolean).join(" · ")
@@ -628,8 +674,8 @@ function MovieCard({ movie }: { movie: ShowtimesMovie }) {
 
         {others.map((group) => {
           const key = `${movie.key}:${String(group.theatre.id)}`
-          const isOpen = expanded.has(key)
-          const location = [group.theatre.location?.city, group.theatre.location?.state].filter(Boolean).join(", ")
+          const isOpen = expandAll || expanded.has(key)
+          const location = placeLabel(group.theatre)
           return (
             <div key={key} className="border-t">
               <button
@@ -728,6 +774,8 @@ function SpecsLegend() {
   )
 }
 
+export const RADIUS_OPTIONS = [10, 25, 50, 100]
+
 export type ShowtimesBrowserProps = {
   groups: AMCShowtimeGroup[]
   loading: boolean
@@ -739,6 +787,8 @@ export type ShowtimesBrowserProps = {
   onUseMyLocation: () => void
   date: string
   onDateChange: (date: string) => void
+  radius: number
+  onRadiusChange: (radius: number) => void
   filters: ShowtimeFilters
   onFiltersChange: (filters: ShowtimeFilters) => void
   onRefresh: () => void
@@ -758,6 +808,8 @@ export function ShowtimesBrowser({
   onUseMyLocation,
   date,
   onDateChange,
+  radius,
+  onRadiusChange,
   filters,
   onFiltersChange,
   onRefresh,
@@ -765,7 +817,14 @@ export function ShowtimesBrowser({
   fetchedAtUtc,
   stale,
 }: ShowtimesBrowserProps) {
+  const [movieQuery, setMovieQuery] = useState("")
   const movies = useMemo(() => deriveMovies(groups), [groups])
+  const searchingMovie = movieQuery.trim().length > 0
+  const visibleMovies = useMemo(() => {
+    const needle = movieQuery.trim().toLowerCase()
+    if (!needle) return movies
+    return movies.filter((movie) => movie.name.toLowerCase().includes(needle))
+  }, [movies, movieQuery])
 
   return (
     <div>
@@ -777,41 +836,22 @@ export function ShowtimesBrowser({
             <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Format filters">
-          {FORMAT_PILLS.map((pill) => (
-            <Pill
-              key={pill.value}
-              dot={pill.dot}
-              selected={filters.format === pill.value}
-              onClick={() => onFiltersChange({ ...filters, format: pill.value })}
-            >
-              {pill.label}
-            </Pill>
-          ))}
-          <Pill
-            selected={filters.captions}
-            pressed={filters.captions}
-            onClick={() => onFiltersChange({ ...filters, captions: !filters.captions })}
-          >
-            {filters.captions && <Check className="h-3 w-3" />}Captions
-          </Pill>
-          <Pill
-            selected={filters.audioDesc}
-            pressed={filters.audioDesc}
-            onClick={() => onFiltersChange({ ...filters, audioDesc: !filters.audioDesc })}
-          >
-            {filters.audioDesc && <Check className="h-3 w-3" />}Audio Desc.
-          </Pill>
-        </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Language filters">
-            {LANGUAGE_PILLS.map((pill) => (
-              <Pill
-                key={pill.value}
-                selected={filters.language === pill.value}
-                onClick={() => onFiltersChange({ ...filters, language: pill.value })}
-              >
-                {pill.label}
+          <div className="relative min-w-44 flex-1 sm:max-w-64">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={movieQuery}
+              onChange={(event) => setMovieQuery(event.target.value)}
+              placeholder="Search a movie"
+              className="h-9 pl-8"
+              aria-label="Search a movie"
+            />
+          </div>
+          <div className="flex items-center gap-1.5" role="group" aria-label="Radius">
+            <span className="text-xs text-muted-foreground">Within</span>
+            {RADIUS_OPTIONS.map((option) => (
+              <Pill key={option} selected={radius === option} onClick={() => onRadiusChange(option)}>
+                {option} mi
               </Pill>
             ))}
           </div>
@@ -832,7 +872,43 @@ export function ShowtimesBrowser({
             ))}
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">{locationMessage}</p>
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Format and language filters">
+          {FORMAT_PILLS.map((pill) => (
+            <Pill
+              key={pill.value}
+              dot={pill.dot}
+              selected={filters.format === pill.value}
+              onClick={() => onFiltersChange({ ...filters, format: pill.value })}
+            >
+              {pill.label}
+            </Pill>
+          ))}
+          <span className="mx-0.5 w-px shrink-0 self-stretch bg-border" aria-hidden="true" />
+          {LANGUAGE_PILLS.map((pill) => (
+            <Pill
+              key={pill.value}
+              selected={filters.language === pill.value}
+              onClick={() => onFiltersChange({ ...filters, language: pill.value })}
+            >
+              {pill.label}
+            </Pill>
+          ))}
+          <span className="mx-0.5 w-px shrink-0 self-stretch bg-border" aria-hidden="true" />
+          <Pill
+            selected={filters.captions}
+            pressed={filters.captions}
+            onClick={() => onFiltersChange({ ...filters, captions: !filters.captions })}
+          >
+            {filters.captions && <Check className="h-3 w-3" />}Captions
+          </Pill>
+          <Pill
+            selected={filters.audioDesc}
+            pressed={filters.audioDesc}
+            onClick={() => onFiltersChange({ ...filters, audioDesc: !filters.audioDesc })}
+          >
+            {filters.audioDesc && <Check className="h-3 w-3" />}Audio Desc.
+          </Pill>
+        </div>
       </div>
 
       <div className="mb-1 mt-5 flex items-center justify-between gap-2">
@@ -840,7 +916,7 @@ export function ShowtimesBrowser({
           Showtimes near me
           {!loading && !error && (
             <Badge variant="secondary">
-              {movies.length} {movies.length === 1 ? "movie" : "movies"}
+              {visibleMovies.length} {visibleMovies.length === 1 ? "movie" : "movies"}
             </Badge>
           )}
         </h2>
@@ -850,7 +926,9 @@ export function ShowtimesBrowser({
       </div>
       {!loading && !error && hasData && (
         <p className="mb-4 text-xs text-muted-foreground">
-          {groups.length} AMC {groups.length === 1 ? "theatre" : "theatres"} near {place.label} · Sorted by distance
+          {groups.length} AMC {groups.length === 1 ? "theatre" : "theatres"} within {radius} mi of {place.label}
+          {locationMessage && !locationMessage.startsWith("Showing distances") ? ` · ${locationMessage}` : ""}
+          {" "}· Sorted by distance
         </p>
       )}
 
@@ -876,16 +954,27 @@ export function ShowtimesBrowser({
             <Ticket className="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
             <p className="font-medium">No matching AMC showtimes</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Try another day, broaden the filters, or change location. AMC theatres may be a substantial drive from your location.
+              Try another day, broaden the filters, widen the radius, or change location.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+      {!loading && !error && hasData && groups.length > 0 && visibleMovies.length === 0 && (
+        <Card>
+          <CardContent className="py-7 text-center">
+            <Ticket className="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
+            <p className="font-medium">No movie matching &ldquo;{movieQuery.trim()}&rdquo;</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              It may not be playing within {radius} mi of {place.label} on this date. Try a wider radius or another day.
             </p>
           </CardContent>
         </Card>
       )}
 
-      {!loading && !error && movies.length > 0 && (
+      {!loading && !error && visibleMovies.length > 0 && (
         <div className="space-y-4">
-          {movies.map((movie) => (
-            <MovieCard key={movie.key} movie={movie} />
+          {visibleMovies.map((movie) => (
+            <MovieCard key={movie.key} movie={movie} expandAll={searchingMovie} />
           ))}
         </div>
       )}

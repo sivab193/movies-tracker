@@ -73,12 +73,50 @@ class AMCRouteTests(unittest.TestCase):
             "location": {"lat": 40.5 if theatre_id == 1 else 41.5, "lon": -86.9},
         }
         date = dt.date.today().isoformat()
-        response = self.client.get(f"/api/amc/showtimes/near?lat=40.4259&lon=-86.9081&date={date}", headers=self.headers)
+        response = self.client.get(f"/api/amc/showtimes/near?lat=40.4259&lon=-86.9081&date={date}&radius=100", headers=self.headers)
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
         self.assertEqual([group["theatre"]["id"] for group in payload["groups"]], [1, 2])
         self.assertEqual(payload["attribution"], "Showtimes by AMC")
         self.assertFalse(payload["stale"])
+
+    @patch.object(amc, "_client")
+    def test_near_route_defaults_to_fifty_mile_radius(self, client_factory):
+        api = client_factory.return_value
+        api.get_showtimes_near.return_value = {"items": [
+            {"id": "far", "theatreId": 2, "showDateTimeLocal": "2026-11-13T20:00:00-05:00"},
+            {"id": "near", "theatreId": 1, "showDateTimeLocal": "2026-11-13T18:00:00-05:00"},
+        ], "page": {}}
+        api.get_theatre.side_effect = lambda theatre_id: {
+            "id": theatre_id, "name": f"Theatre {theatre_id}",
+            "location": {"lat": 40.5 if theatre_id == 1 else 41.5, "lon": -86.9},
+        }
+        date = dt.date.today().isoformat()
+        response = self.client.get(f"/api/amc/showtimes/near?lat=40.4259&lon=-86.9081&date={date}", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual([group["theatre"]["id"] for group in payload["groups"]], [1])
+        self.assertEqual(payload["radiusMiles"], 50)
+
+    def test_near_route_validates_radius(self):
+        response = self.client.get("/api/amc/showtimes/near?lat=40&lon=-86&radius=wide", headers=self.headers)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("radius", response.get_json()["error"])
+
+    @patch.object(amc, "_client")
+    def test_theatres_search_matches_partial_city_and_name(self, client_factory):
+        client_factory.return_value.get_theatres.return_value = {"items": [
+            {"id": 1, "name": "AMC Ahwatukee 24",
+             "location": {"city": "PHOENIX", "state": "AZ", "postalCode": "85044", "lat": 33.3, "lon": -112.0}},
+            {"id": 2, "name": "AMC Westgate 20",
+             "location": {"city": "GLENDALE", "state": "AZ", "postalCode": "85305", "lat": 33.5, "lon": -112.2}},
+            {"id": 3, "name": "AMC River East 21",
+             "location": {"city": "CHICAGO", "state": "IL", "postalCode": "60611", "lat": 41.9, "lon": -87.6}},
+        ], "page": {}}
+        for query, expected_ids in (("pho", [1]), ("ahwatukee", [1]), ("az", [1, 2]), ("85305", [2])):
+            response = self.client.get(f"/api/amc/theatres?q={query}", headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([item["id"] for item in response.get_json()["items"]], expected_ids)
 
 
 class AMCMovieShowtimesRouteTests(unittest.TestCase):
